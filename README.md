@@ -1,14 +1,39 @@
 # ClaimCheck
 
-ClaimCheck checks each claim in a support answer against a policy document or the exact chunks sent to a language model. It runs locally with Python 3.10+ and the standard library.
+ClaimCheck checks each claim in a support answer against a policy document or the exact chunks sent to a language model.
 
-## Try it
+## Installation and quick start
 
-From the project directory, run the demo.
+You need **Python 3.10 or newer**. ClaimCheck runs locally using only the Python standard library. You can skip `pip install`, API keys and model downloads.
+
+### 1. Check Python
+
+Open PowerShell on Windows or a terminal on macOS or Linux and run `python --version`. If that command is unavailable or reports an older version, try `py -3 --version` on Windows or `python3 --version` on macOS or Linux. Use whichever command reports Python 3.10+ in place of `python` throughout this guide.
+
+If you need Python, [download it from Python.org](https://www.python.org/downloads/), install it and reopen your terminal.
+
+### 2. Get the code
+
+With [Git](https://git-scm.com/downloads) installed, run these commands from the folder where you want to keep the project.
+
+```sh
+git clone https://github.com/shreyasvankhede/claimcheck.git
+cd claimcheck
+```
+
+**Without Git**, [download the ZIP](https://github.com/shreyasvankhede/claimcheck/archive/refs/heads/main.zip), extract it and open a terminal in the extracted `claimcheck-main` folder containing `main.py`.
+
+### 3. Run the demo
 
 ```sh
 python main.py
 ```
+
+You should see two reports with **40%** for the full document and **20%** for the retrieved chunks. To verify the setup, run `python -m unittest` from the same folder. The test summary should end in `OK`.
+
+If Python says it cannot open `main.py`, check that your terminal is in the folder containing that file. Run `python main.py --help` to see all options.
+
+## Demo results
 
 The demo checks [one answer](examples/mixed.txt) twice. Watch what happens to **“Store pickup is free.”** The [full policy](examples/policy.txt) mentions free pickup, but the [retrieved chunks](examples/chunks.json) omit that sentence.
 
@@ -36,10 +61,17 @@ The pickup claim shows why the input matters. A reviewer with the full policy ca
 
 ## Check your own files
 
-Use UTF-8 text files for the answer and policy. Pick one source per run. Add `--json` to either command for machine-readable output.
+Save the generated answer as a UTF-8 text file. Replace the example paths below with your own paths, putting quotes around paths that contain spaces. Pick one source per run.
+
+**Full policy** — pass a UTF-8 text file with `--reference`.
 
 ```sh
 python main.py --reference examples/policy.txt --answer examples/supported.txt
+```
+
+**Retrieved chunks** — pass a JSON array of objects with unique string IDs and text, as shown in [chunks.json](examples/chunks.json). Add `--json` to either command for machine-readable output.
+
+```sh
 python main.py --chunks examples/chunks.json --answer examples/mixed.txt --json
 ```
 
