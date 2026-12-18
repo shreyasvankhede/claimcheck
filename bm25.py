@@ -26,7 +26,7 @@ class BM25:
     def rank(self, terms):
         """Rank by text overlap first, using exact numbers to break ties."""
         full = set(terms)
-        topic = {term for term in full if not term[0].isdigit()}
+        topic = {term for term in full if not term.lstrip("-.")[:1].isdigit()}
         scores = []
         for index, weights in enumerate(self.weights):
             shared = full.intersection(weights)

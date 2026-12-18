@@ -61,7 +61,7 @@ The second call returns this result, shown as JSON.
 
 ## How it works
 
-1. **Split the text.** [checker.py](checker.py) splits the answer and evidence at sentence boundaries, newlines and some simple conjunctions. It keeps the original source ID and text. A full document gets the ID `document`.
+1. **Split the text.** [checker.py](checker.py) splits both inputs at sentence boundaries, newlines and some simple conjunctions. It skips questions ending in `?` and punctuation-only fragments. It keeps statements with words like “if” or “unless” together to avoid losing a shared condition. A full document gets the ID `document`.
 2. **Normalize each statement.** The parser maps a few common variants like `items` and `products` to the same word. It records negation, numeric ranges, units, percentages and prices separately.
 3. **Rank evidence.** [bm25.py](bm25.py) scores each evidence statement using BM25. Rare words carry more weight, repeated words have diminishing impact and statement length affects the score. The first score excludes numbers. The full score breaks ties. In the example above, the refund sentence ranks ahead of delivery even though delivery contains the exact number 12.
 4. **Check the facts.** For these small inputs the checker examines all candidates with a shared term. It requires matching normalized words in order, then compares polarity and amounts. A matching statement supports the claim. Opposite polarity or disjoint comparable amounts contradict it. If neither rule applies, or sources both support and contradict the claim, the verdict is unsupported. The report includes the closest relevant text when available.
@@ -73,11 +73,13 @@ The second call returns this result, shown as JSON.
 python -m unittest -v
 ```
 
-The [tests](test_checker.py) cover the [supported](examples/supported.txt), [unsupported](examples/unsupported.txt) and [mixed](examples/mixed.txt) examples, swapped numbers, negation, missing conditions, conflicting evidence and empty inputs.
+The [checker tests](test_checker.py) cover the [supported](examples/supported.txt), [unsupported](examples/unsupported.txt) and [mixed](examples/mixed.txt) examples. They also compare all 441 pairs of whole-day intervals with endpoints from 0 through 5 using sets of days as an independent check. A separate test reorders four chunks in all 24 possible ways to check that duplicates and input order leave the verdicts unchanged.
+
+The [CLI tests](test_cli.py) run the program from a temporary directory. They exercise both source modes, Unicode currency symbols, JSON output, empty answers, missing files and malformed input.
 
 One mistake surfaced during testing. A first version treated every different amount as a contradiction. If the policy says **5–7 business days**, a claim of **6 business days** is possible, but the policy never promises exactly six. The checker now marks six as unsupported and ten as contradicted.
 
-This is a conservative English-language baseline. A valid paraphrase such as “Delivery is complimentary” can miss “Shipping is free.” It can also misread the scope of a negation, split a complex condition incorrectly or miss evidence spread across sentences. It evaluates only stated claims, so a high score says nothing about omitted facts.
+This is a conservative English-language baseline. A valid paraphrase such as “Delivery is complimentary” can miss “Shipping is free.” The checker can also misread the scope of a negation, mistake a numeric identifier for an amount or miss evidence spread across sentences. It evaluates only stated claims, so a high score says nothing about omitted facts.
 
 **What I would change next** is to collect labeled paraphrases and near misses, then test whether a more flexible matching rule catches valid paraphrases without increasing the number of false claims marked supported.
 

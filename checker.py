@@ -7,30 +7,39 @@ from decimal import Decimal
 from bm25 import BM25
 
 
+CLAUSE = re.compile(r"\S\s+(?:is|are|can|must|will|takes?|costs?|offers?|requires?)(?:n['’]t)?\b", re.I)
+CONDITION = re.compile(r"\b(?:if|unless|only|when|except|provided|without)\b", re.I)
+
+
 def split_claims(text):
-    # Split simple independent clauses, keeping lists such as "5 and 7" intact.
-    for sentence in re.split(r"(?<=[.!?])\s+|[;\n]+", text):
-        for part in re.split(
-            r",?\s+(?:and|but)\s+(?=(?:[\w'-]+\s+){1,4}"
-            r"(?:is|are|can|must|will|take|takes|cost|costs|offer|offers)\b)",
-            sentence, flags=re.I,
-        ):
-            if part.strip():
-                yield part.strip()
+    """Keep compound subjects and shared conditions in a single statement."""
+    for line in re.split(r"[;\r\n]+", text):
+        line = re.sub(r"^\s*(?:\d+[.)]|[-*•])\s+", "", line)
+        for sentence in re.split(r"(?<=[.!?])\s+", line.strip()):
+            if not re.search(r"\w", sentence) or sentence.endswith("?"):
+                continue
+            # Only try at the start of a whitespace run, even in padded text.
+            parts = re.split(r"(?<!\s),?\s+(?:and|but)\s+", sentence, flags=re.I)
+            if not CONDITION.search(sentence) and all(CLAUSE.search(p) for p in parts):
+                yield from parts
+            else:
+                yield sentence
 
 
-IGNORE = set("a an the are is be been was were you we customers customer "
+IGNORE = set("a an the are is be been was were "
              "do does of for in take takes processed processing".split())
 ALIASES = {
+    "you": "customer", "customers": "customer",
     "refunds": "refund", "returns": "return", "returned": "return",
     "products": "product", "items": "product", "item": "product",
     "charges": "charge", "fees": "fee", "receipts": "receipt",
     "required": "require", "requires": "require", "needed": "require",
 }
+NUMBER = r"(?:\d+(?:\.\d+)?|\.\d+)"
 MEASURE = re.compile(
     r"(?P<bound>within |up to |at most |at least )?"
-    r"(?P<currency>[$€£₹])?(?P<low>\d+(?:\.\d+)?)"
-    r"(?:\s*(?:-|–|—|to)\s*(?P<high>\d+(?:\.\d+)?))?"
+    rf"(?P<currency>[$€£₹])?(?P<low>-?{NUMBER})"
+    rf"(?:\s*(?:-|–|—|to)\s*(?P<high>{NUMBER}))?"
     r"(?:\s*(?P<unit>%|(?:business |calendar )?(?:day|hour|week|month|year)s?\b))?"
 )
 
@@ -50,17 +59,26 @@ class Amount:
 class Fact:
     text: str
     words: tuple[str, ...]
-    negative: bool
+    negations: int
     values: tuple[Amount, ...]
     terms: tuple[str, ...]
 
 
-def parse(text):
-    clean = text.lower().replace("’", "'")
+def normalize(text):
+    clean = " ".join(text.lower().split()).replace("’", "'")
+    clean = re.sub(r"[‑‐−]", "-", clean)
+    clean = re.sub(r"(?<=\d),(?=\d{3}\b)", "", clean)
+    clean = re.sub(r"(-?)\s*([$€£₹])\s*(?=[\d.])", r" \2\1", clean)
+    clean = re.sub(r"(?<=\d) percent\b", "%", clean)
+    clean = clean.replace("won't", "will not")
     clean = re.sub(r"\b(?:cannot|can't)\b", "can not", clean)
-    clean = re.sub(r"\b(?:won't|don't|doesn't|isn't|aren't|never|no)\b", "not", clean)
+    clean = re.sub(r"\b(?:don't|doesn't|isn't|aren't|never|no)\b", "not", clean)
     clean = re.sub(r"\bnon[- ]", "not ", clean)
-    clean = re.sub(r"\bshipping (?:fees?|charges?)\b", "shipping", clean)
+    return re.sub(r"\bshipping (?:fees?|charges?)\b", "shipping", clean)
+
+
+def parse(text):
+    clean = normalize(text)
     values, numeric_terms = [], []
     for match in MEASURE.finditer(clean):
         bound, currency, low, high, unit = match.groups()
@@ -78,27 +96,33 @@ def parse(text):
         if unit == "day":
             start, end, unit = start * 24, end * 24, "hour"
         values.append(Amount(start, end, unit, match.group()))
-    tokens = re.findall(r"\w+", MEASURE.sub(" ", clean))
+    tokens = re.findall(r"\w+|[<>≤≥]=?", MEASURE.sub(" ", clean))
     words = tuple(ALIASES.get(t, t) for t in tokens if t not in IGNORE and t != "not")
-    return Fact(text, words, "not" in tokens, tuple(values), words + tuple(numeric_terms))
+    return Fact(text, words, tokens.count("not"), tuple(values), words + tuple(numeric_terms))
 
 
 def compare(claim, source):
     """Return a decision only for closely aligned statements."""
     if not claim.words or claim.words != source.words:
         return None
+    if max(claim.negations, source.negations) > 1:
+        return None
+    if any(value.high < value.low for value in claim.values + source.values):
+        return None
     if claim.values != source.values:
         # Different thresholds can both hold, e.g. free shipping over $50 and over $70.
+        if CONDITION.search(claim.text) or re.search(r"[<>≤≥]", claim.text):
+            return None
         if {"over", "under", "above", "below", "than", "minimum", "maximum"} & set(claim.words):
             return None
         if (len(claim.values) == len(source.values) == 1
-                and not (claim.negative or source.negative)
+                and not (claim.negations or source.negations)
                 and claim.values[0].conflicts(source.values[0])):
             claimed = claim.values[0].label
             stated = source.values[0].label
             return "contradicted", f"Claim says {claimed}, evidence says {stated}."
         return None
-    if claim.negative != source.negative:
+    if claim.negations != source.negations:
         return "contradicted", "The claim reverses the policy's negation."
     return "supported", "The policy terms, values and polarity match."
 
@@ -133,6 +157,8 @@ def check_context(chunks, answer):
     """Accept a list of {id, text} chunks in the order sent to the model."""
     if not isinstance(chunks, list):
         raise ValueError("Expected a JSON array of chunks.")
+    if not isinstance(answer, str):
+        raise ValueError("Expected an answer string.")
     sources = []
     ids = set()
     for chunk in chunks:

@@ -2,6 +2,7 @@
 
 import argparse
 import json
+import sys
 from pathlib import Path
 
 from checker import check_answer, check_context
@@ -55,4 +56,6 @@ def main():
 
 
 if __name__ == "__main__":
+    # Redirected output on Windows can default to a legacy code page.
+    sys.stdout.reconfigure(encoding="utf-8", errors="backslashreplace")
     main()
